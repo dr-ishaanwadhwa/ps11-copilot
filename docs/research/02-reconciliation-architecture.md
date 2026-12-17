@@ -36,7 +36,13 @@ Two further conditions are **rule-specific**, not universal:
 - For a combination of invoices, the solver must find exactly one valid combination. Two or more means SUGGEST.
 - For an individual receipt matched to a customer's invoices, the payer must come from the narration or an owner-confirmed handle, never from an earlier automated guess.
 
-**Exception: aggregate rules.** The clinic's daily-UPI, card-net-of-fee and cash-deposit rules match a bank line to a day's collection totals. They run no payer check and no combination search, so those two conditions do not apply to them. They still must pass the allow-list, suspension and amount-ceiling checks above. Each aggregate rule has its own exact-arithmetic condition (for example, a card settlement must equal exactly one earlier day's net-settled card total).
+**Exception: the clinic's aggregate rules.** The clinic business has receipt rules that match a bank line to its daily-collection records (`_clinic_receipt`, `match/engine.py:350-377`). They run no payer check and no combination search, and each uses a different, weaker-than-"exact invoice" test:
+
+- **Daily UPI** (`engine.py:356-359`): a UPI credit is matched to the daily-collection record for the same date if one exists. The code does **not** compare the bank amount with that day's UPI total, so this rule's AUTO status rests on the allow-list, not on an amount check.
+- **Card settlement net of fee** (`engine.py:360-365`): the credit must equal, within 0.01, the net-settled card total of **exactly one** of the previous three days; zero or several candidate days means no match from this rule.
+- **Cash deposit** (`engine.py:366-376`): the deposit is compared with the sum of cash collected since the previous deposit (or a seven-day default window), and the tier is AUTO only if the difference is under ₹1. But this rule class is **not** on the allow-list (`_AUTO_QUALIFIED`, `engine.py:36-40`), so `_finish` (`engine.py:404-407`) lowers it to SUGGEST. In the current code only the clinic's daily-UPI and card-net rules, plus the distributor's exact-invoice rule, are on the list.
+
+All three still pass through the allow-list, suspension and amount-ceiling checks above.
 
 Everything else falls down the ladder. This is the system's main **abstention mechanism**: when the evidence does not settle the question, it hands the decision to a person instead of picking the likeliest answer.
 

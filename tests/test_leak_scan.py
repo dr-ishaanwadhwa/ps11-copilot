@@ -18,13 +18,13 @@ PAN = "ABCDE" + "1234" + "F"
 DENY_TERM = "zq" + "xcanaryterm" + "wv"
 
 
-def run(target, env_extra=None, path=None):
+def run(target, env_extra=None, path=None, cwd=None):
     env = dict(os.environ)
     env.pop("LEAK_DENYLIST", None)
     env.update(env_extra or {})
     if path:
         env["PATH"] = path
-    p = subprocess.run([BASH, str(SCRIPT), str(target)], capture_output=True, text=True, env=env)
+    p = subprocess.run([BASH, str(SCRIPT), str(target)], capture_output=True, text=True, env=env, cwd=cwd)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -70,11 +70,11 @@ def test_non_markdown_file_fails_closed(clean):
     assert run(clean)[0] == 2
 
 
-def test_invalid_denylist_regex_fails_closed(clean, tmp_path):
+def test_regex_metacharacters_in_denylist_are_literal(clean, tmp_path):
     dl = tmp_path / "deny.txt"
-    dl.write_text("(unclosed\n")
+    dl.write_text("(unclosed\n")   # would be an invalid regex; as a literal it is fine
     rc, out = run(clean, {"LEAK_DENYLIST": str(dl)})
-    assert rc == 2 and "CLEAN" not in out
+    assert rc == 0 and "1 entries checked, 0 matched" in out
     assert "(unclosed" not in out
 
 
@@ -103,3 +103,38 @@ def test_grep_error_is_not_reported_clean(clean, tmp_path):
     base = os.environ["PATH"]
     rc, out = run(clean, path=f"{shim}:{base}")
     assert rc == 2 and "CLEAN" not in out
+
+
+def test_nul_bearing_markdown_fails_closed(clean):
+    (clean / "binary.md").write_bytes(b"\x00\n" + EMAIL.encode() + b"\n")
+    rc, out = run(clean)
+    assert rc == 2 and "CLEAN" not in out
+    assert EMAIL not in out
+
+
+def test_invalid_utf8_markdown_fails_closed(clean):
+    (clean / "bad.md").write_bytes(b"caf\xe9 " + EMAIL.encode() + b"\n")
+    rc, out = run(clean)
+    assert rc == 2 and "CLEAN" not in out
+
+
+def test_denylist_entries_are_literal_not_glob_or_regex(clean, tmp_path):
+    work = tmp_path / "cwd"
+    work.mkdir()
+    # filenames that a glob-expanding loop would substitute for the entries
+    (work / "zqxa").write_text("x")
+    (work / "aaa").write_text("x")
+    (clean / "d.md").write_text("nothing here but ab and zqxa\n")
+    dl = tmp_path / "deny.txt"
+    dl.write_text("*\n?\n[ab]\n.*\nzq[x]a\n")   # literal strings; none occur in d.md
+    rc, out = run(clean, {"LEAK_DENYLIST": str(dl)}, cwd=work)
+    assert rc == 0, out
+    assert "5 entries checked, 0 matched" in out
+
+
+def test_denylist_literal_bracket_entry_still_hits(clean, tmp_path):
+    (clean / "e.md").write_text("see [ab] here\n")
+    dl = tmp_path / "deny.txt"
+    dl.write_text("[ab]\n")
+    rc, out = run(clean, {"LEAK_DENYLIST": str(dl)})
+    assert rc == 1 and "e.md:1" in out and "[ab]" not in out.replace("[denylist", "")

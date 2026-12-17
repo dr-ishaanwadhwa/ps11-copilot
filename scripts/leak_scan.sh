@@ -11,11 +11,13 @@
 # Output is PUBLIC-LOG SAFE: it prints only file:line and the detector name,
 # never the matched text, and never a denylist entry or its regex.
 #
-# LEAK_DENYLIST: optional file, one extended regex per line (case-insensitive);
-# blank lines and lines starting with # are ignored. Keep it OUT of the repo.
+# LEAK_DENYLIST: optional file, one FIXED STRING per line (case-insensitive, no
+# regex, no globbing: '*' or '[ab]' are matched literally); blank lines and lines
+# starting with # are ignored. Keep it OUT of the repo.
 # Works with bash 3.2 and the BSD/GNU grep found on macOS and Linux.
 
 set -u
+set -f   # no pathname expansion anywhere: patterns contain * and [ ]
 DIR="${1:-docs/research}"
 status=0
 errors=0
@@ -30,11 +32,29 @@ if [ -z "$(find "$DIR" -type f 2>/dev/null | head -n 1)" ]; then
   echo "ERROR: scan target contains no files" >&2
   exit 2
 fi
-# grep -I skips binary files, so refuse anything that is not plain markdown.
+# Plain markdown only: refuse other extensions, and refuse any .md that contains
+# NUL bytes or invalid UTF-8 (grep would treat those as binary and skip them).
 nontext=$(find "$DIR" -type f ! -name '*.md' 2>/dev/null | head -n 5)
 if [ -n "$nontext" ]; then
   echo "ERROR: non-markdown file(s) in scan target cannot be scanned:" >&2
   echo "$nontext" | sed 's/^/    /' >&2
+  exit 2
+fi
+if ! command -v iconv >/dev/null 2>&1; then
+  echo "ERROR: iconv is required to validate scan input" >&2
+  exit 2
+fi
+badfiles=""
+while IFS= read -r f; do
+  if ! tr -d '\000' < "$f" | cmp -s - "$f" || ! iconv -f UTF-8 -t UTF-8 < "$f" >/dev/null 2>&1; then
+    badfiles="$badfiles
+$f"
+  fi
+done <<EOT
+$(find "$DIR" -type f -name '*.md' 2>/dev/null)
+EOT
+if [ -n "$badfiles" ]; then
+  echo "ERROR: file(s) contain NUL bytes or invalid UTF-8 and cannot be scanned reliably:$badfiles" >&2
   exit 2
 fi
 
@@ -71,7 +91,7 @@ IFS='
 for line in $PATTERNS; do
   name="${line%%|*}"; rest="${line#*|}"
   flags="${rest%%|*}"; regex="${rest#*|}"
-  opts="-rnIE"
+  opts="-rnaE"
   case "$flags" in *w*) opts="${opts}w" ;; esac
   run_grep "$opts" "$regex"
   case "$GREP_RC" in
@@ -90,25 +110,21 @@ if [ -n "${LEAK_DENYLIST:-}" ]; then
     exit 2
   fi
   n=0; hits=0
-  # Read via a captured copy so an I/O failure is detected, not swallowed.
-  list=$(cat "$LEAK_DENYLIST" 2>/dev/null) || { echo "ERROR: cannot read denylist" >&2; exit 2; }
-  oldifs="$IFS"
-  IFS='
-'
-  for term in $list; do
+  # Read the list line by line (IFS= read -r): no word splitting, no globbing.
+  while IFS= read -r term || [ -n "$term" ]; do
+    term=${term%$'\r'}
     case "$term" in ''|'#'*) continue ;; esac
     n=$((n + 1))
-    run_grep "-rnIiE" "$term"
+    run_grep "-rnaiF" "$term"   # -F: the entry is a literal string, never a regex
     case "$GREP_RC" in
       0) hits=$((hits + 1))
          echo "FAIL [denylist entry #$n] $(echo "$GREP_LOC" | wc -l | tr -d ' ') hit(s):"
          echo "$GREP_LOC" | sed 's/^/    /'
          status=1 ;;
       1) : ;;
-      *) echo "ERROR [denylist entry #$n]: invalid pattern or grep failure" >&2; errors=$((errors + 1)) ;;
+      *) echo "ERROR [denylist entry #$n]: grep failure" >&2; errors=$((errors + 1)) ;;
     esac
-  done
-  IFS="$oldifs"
+  done < "$LEAK_DENYLIST" || { echo "ERROR: cannot read denylist" >&2; exit 2; }
   if [ "$n" -eq 0 ]; then
     echo "ERROR: LEAK_DENYLIST has no usable entries" >&2
     errors=$((errors + 1))

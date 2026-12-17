@@ -48,7 +48,7 @@ AUTO precision is the primary measure; coverage is secondary. This follows the t
 
 False positives outside the key: 0.
 
-**Reading these honestly.** The allow-list that decides AUTO was qualified on the same synthetic pack the score is computed on, so 100% precision shows the gate is internally consistent, not that it would hold on a real business. SME-1 and SME-3 send most lines to people by design; the high figure for SME-2 comes largely from the aggregate daily-takings rules, which match on day totals rather than on payer identity (see page 02).
+**Reading these honestly.** The allow-list that decides AUTO was qualified on the same synthetic pack the score is computed on, so 100% precision shows the gate is internally consistent, not that it would hold on a real business. SME-1 and SME-3 send most lines to people by design; the high figure for SME-2 comes largely from its two allow-listed daily-takings rules (daily UPI, which matches on date, and card settlement net of fee), which do not depend on payer identity (see page 02). The scorer itself only compares predicted and keyed document sets; it does not distinguish rule types.
 
 ## 2. Forecast
 

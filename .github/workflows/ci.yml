@@ -9,9 +9,19 @@ on:
 permissions:
   contents: read
 
+env:
+  EVAL_REPORT_PYTEST_NOTES: >-
+    Two tests are skipped because CI sets no AI API keys (API-key-gated live
+    tests: test_live_claude_classifier and test_live_ai_client_grounded_answer).
+  EVAL_REPORT_ABSTENTION: >-
+    Counts are test-runner results; the FACT 31.1 percent scorer credit is NOT
+    part of this report and no accuracy figure is claimed; read-only financial
+    copilot on a synthetic data pack. Not covered: other checks, unrun tests,
+    external services, deployment, and real-world financial use.
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       ANTHROPIC_API_KEY: ""
@@ -19,17 +29,107 @@ jobs:
       OPENROUTER_API_KEY: ""
       GEMINI_API_KEY: ""
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch event commit anonymously
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install project and test dependencies
-        run: python -m pip install -e ".[dev]"
+        run: python -m pip install -e ".[dev]" jsonschema==4.26.0
       - name: Install Ruff
         run: python -m pip install ruff==0.17.7
       - name: Check Python syntax with Ruff
         run: ruff check --select E9
       - name: Run tests
-        run: pytest -q
+        id: run_tests
+        env:
+          EVAL_REPORT_PYTEST_DESELECTED_FILE: reports/pytest-deselected.json
+          PYTHONPATH: scripts
+        run: |
+          mkdir -p reports
+          pytest -q -p pytest_eval_report_plugin --junitxml=reports/junit.xml
+      - name: Emit evaluation report
+        if: ${{ always() && !cancelled() }}
+        env:
+          CI_JOB_STATUS: ${{ steps.run_tests.outcome == 'success' && 'success' || 'failure' }}
+        run: |
+          python scripts/emit_eval_report.py \
+            --junit-xml reports/junit.xml \
+            --pytest-deselected-file reports/pytest-deselected.json \
+            --pytest-notes "$EVAL_REPORT_PYTEST_NOTES" \
+            --abstention "$EVAL_REPORT_ABSTENTION" \
+            --language Python \
+            --language-version "$(python -c 'import platform; print(platform.python_version())')" \
+            --ci-job-status "$CI_JOB_STATUS" \
+            --output reports/eval_report.json
+      - name: Validate evaluation report against schema
+        if: ${{ always() && !cancelled() }}
+        run: python -m jsonschema -i reports/eval_report.json schemas/eval_report.schema.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-xml
+          path: |
+            reports/junit.xml
+            reports/pytest-deselected.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: reports/eval_report.json
+          if-no-files-found: error
+
+  publish-eval-report:
+    needs: test
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.result != 'cancelled' }}
+    concurrency:
+      group: eval-report-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch event commit anonymously
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          git init .
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --no-tags --depth=1 \
+            "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install report validation dependency
+        run: python -m pip install jsonschema==4.26.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: junit-xml
+          path: reports
+      - name: Emit report from this run's JUnit output
+        run: |
+          python scripts/emit_eval_report.py \
+            --junit-xml reports/junit.xml \
+            --pytest-deselected-file reports/pytest-deselected.json \
+            --pytest-notes "$EVAL_REPORT_PYTEST_NOTES" \
+            --abstention "$EVAL_REPORT_ABSTENTION" \
+            --language Python \
+            --language-version "$(python -c 'import platform; print(platform.python_version())')" \
+            --ci-job-status "${{ needs.test.result }}"
+      - name: Validate evaluation report against schema
+        run: python -m jsonschema -i eval_report.json schemas/eval_report.schema.json
+      - name: Publish report to eval-reports
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publish_eval_report.sh eval_report.json

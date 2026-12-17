@@ -25,6 +25,7 @@ scripts/out/
 *.json
 !pyproject.json
 !docs/ps11-architecture.json
+!schemas/eval_report.schema.json
 graphify-out/
 .DS_Store
 

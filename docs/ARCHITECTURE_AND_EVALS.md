@@ -4,7 +4,7 @@ Summary of what exists in this repo today. Every claim points at code, a test or
 
 ## 1. Scope and safety boundary
 
-- **Read-only.** There is no code path that moves money or posts to a bank, ERP or tax portal. Outputs are on-screen answers and downloadable files (`api/routers/exports.py`: Tally XML, CA Excel, a diagnostic Excel).
+- **Read-only.** A static review found no code path that moves money or posts to a bank, ERP or tax portal. The only outbound calls are the optional model/OCR calls in section 4. Outputs are on-screen answers and downloadable files (`api/routers/exports.py`: Tally XML, CA Excel, a diagnostic Excel).
 - **Local state only.** Writes are limited to the audit ledger (`match/audit.py`, under `COPILOT_STATE_DIR`), confirmed payer handles, the local vault (`vault/`) and a router-disagreement log of *masked* questions (`boundary.py`). `POST /review/reconcile` appends a reviewer verdict to the audit ledger and returns an audit hash; it changes no books.
 - **Synthetic data only.** `data/` holds three workbooks (bank statements, invoices and reconciliation, an evaluation workbook) that the repo describes as the synthetic PS-11 pack.
 
@@ -26,23 +26,28 @@ Summary of what exists in this repo today. Every claim points at code, a test or
 
 ## 3. Decision 60: when a match may be AUTO
 
-From [ADR 0002](adr/0002-deterministic-decision-60-precision-matching-engine.md) and `match/engine.py`. All of these must hold:
+From [ADR 0002](adr/0002-deterministic-decision-60-precision-matching-engine.md) and `match/engine.py`. ADR 0002 states four conditions. Conditions 2 and 3 are rule-specific: aggregate rules such as `DAILY_UPI` and `MDR_NET` (`_clinic_receipt` in `match/engine.py`) match on day totals and do not run the subset-sum or payer checks. Conditions 1 and 4 apply to AUTO generally:
 
 1. The business × rule class is on the AUTO allow-list: zero errors in history and an upper error bound ≤ 1% (ADR cites a 95% binomial bound). The agency exact-bill rule was removed from the list at a 1.95% bound.
-2. The subset-sum solver finds exactly one invoice combination. Several valid combinations means SUGGEST.
-3. The payer is verified from the narration or from an owner-confirmed handle, never from an earlier automated guess.
+2. For combination matches, the subset-sum solver finds exactly one invoice combination. Several valid combinations means SUGGEST.
+3. For receipt matches, the payer is verified from the narration or from an owner-confirmed handle, never from an earlier automated guess.
 4. The amount is below `_AUTO_MAX_AMOUNT = 100_000.0` (₹1 lakh).
 
-Anything else falls to SUGGEST (one-click human confirmation), ASK, or NO_DOC. This is the system's main abstention mechanism: it prefers a human decision to a possibly wrong automatic match.
+NO_DOC lines (owner capital, drawings) have no document to match; `score.py` pools them with AUTO (7,639 = 7,630 AUTO + 9 NO_DOC, per `docs/wiki/reviews/2026-11-16-document-review.md`). Anything else falls to SUGGEST (one-click human confirmation), ASK, or NO_DOC. This is the system's main abstention mechanism: it prefers a human decision to a possibly wrong automatic match.
 
-## 4. Question routing (refuse, cite, degrade)
+## 4. Question routing, model use and data flows
 
 `boundary.py` classifies an owner's question **before** an answer is built.
 
 1. Keyword patterns (including Hindi stems) detect boundary intents: tax action, delaying a payment, loan, investment, tax advice, move/edit, send, judging a person, privacy. A hit returns a fixed reply from `REPLIES` that refuses the action and still states the facts the owner needs.
 2. If keywords find no boundary, a known fact question goes to the template answer; otherwise the result is `NEEDS_CHIPS` (pick a listed question).
 3. With `use_llm=True`, a structured-output classifier (`router_llm.py`, configured model id `claude-opus-5-5`, low effort) sees only masked text (`masking.py`). Unavailable, timed out, refused, non-FACT-but-unsure, or unconfident results all become `NEEDS_CHIPS`. Boundary intents found by keywords are never overridden by the model. Disagreements are logged in masked form for review.
-4. Fact answers (`answers.py`) are templates whose numbers come from ledger computations and which list their sources.
+4. Template fact answers (`answers.py`) compute numbers in code and list their sources.
+5. **Not fully fail-closed.** With keywords only, some boundary inputs are routed to FACT: an independent count in PR review found 2 on the development inputs (for example "Can I push salaries by a week?"), alongside 4 routed to a different boundary intent and 68 to `NEEDS_CHIPS`. This is a *routing* miss; the code has no payment path to execute.
+6. **Optional model data flows** (need an API key; absent a key they degrade as noted):
+   - *Grounded Q&A* (`answers.py` calling `ai_client.generate_grounded_answer`): for non-boundary, non-template questions, a masked question plus a facts block (closing balance, credit limit/headroom, receivables totals and, if present, galla cash and vault solvency figures) goes to the configured provider. The result is tagged `FACT_AI` with coarse source tags only. No key gives `UNSUPPORTED`. Masking applies to the question, not the facts block.
+   - *Intent classifier* (`router_llm.py`): masked question only. No key means keywords only.
+   - *Gemini* (`gemini.py`, Streamlit app): collection-slip OCR and voice transcription send the image/audio to Google. No key returns an empty result.
 
 ## 5. Forecast integrity
 
@@ -55,16 +60,18 @@ Anything else falls to SUGGEST (one-click human confirmation), ASK, or NO_DOC. T
 
 | Eval | Run with | Result (re-run 2026-12-17) | Proves | Does not prove |
 |---|---|---|---|---|
-| Reconciliation vs answer key | `python scripts/score.py` | 100.0% AUTO precision on 7,639 AUTO lines of 11,224; 68.1% straight-through; 83.9% explained if all suggestions are accepted | The AUTO gate was precise on this synthetic pack | Production precision; the allow-list was qualified on the same pack, so this is not an independent test |
+| Reconciliation vs answer key | `python scripts/score.py` | 100.0% precision on 7,639 AUTO + NO_DOC lines (7,630 + 9) out of 11,224 keyed lines; 68.1% straight-through; 83.9% explained if all suggestions are accepted | The AUTO gate was precise on this synthetic pack | Production precision; the allow-list was qualified on the same pack, so this is not an independent test |
 | Forecast holdout (Jul–Sep 2026) | `python scripts/score.py` | Pooled MAPE 13.48% vs naive 18.19%; bootstrap CI of the difference [-4.78%, +14.65%]; P10–P90 coverage 22.2% | The point forecast beat a naive baseline on 18 series-months | Statistical superiority (CI spans zero); calibrated bands (coverage is low) |
 | Forecast backtest | `python scripts/score.py` | Pooled MAPE 15.80% over 10 month-end cutoffs | Behaviour across several cutoffs | Out-of-sample on new businesses |
 | Warning lead time | `python scripts/score.py` | SME-1 credit-limit breach on 2025-10-01 flagged 11 days ahead; 0 holdout false alarms | Warnings fired on a replayed event | Generalisation from two replayed events |
-| Router (keywords only) | `python scripts/score_router.py`, `tests/ai/test_router_set.py` | Boundary exact 59.1% (107/181), safe 61.3% (111/181), FACT exact 31.1% (28/90). The earlier README and `CORRECTIONS-REPORT.md` say 27.8% (25/90); that no longer reproduces | Keyword router fails closed on the development set | LLM-ensemble quality; the independent held-out set kept by QA is not in the repo and is not reported |
-| Test suite | `python -m pytest -q` | 486 passed, 1 failed (`test_empirical_streamlit_filter_reset_callback_hindi`, not investigated) | Regressions in covered behaviour | Anything beyond the synthetic pack |
+| Router (keywords only) | `python scripts/score_router.py`, `tests/ai/test_router_set.py` | Boundary exact 59.1% (107/181), safe 61.3% (111/181), FACT exact 31.1% (28/90). The earlier README and `CORRECTIONS-REPORT.md` say 27.8% (25/90); that no longer reproduces | Keyword router behaviour on the development set (it does not always fail closed, see section 4) | LLM-ensemble quality; the independent held-out set kept by QA is not in the repo and is not reported |
+| Test suite | `python -m pytest -q` | 486 passed, 1 failed (`test_empirical_streamlit_filter_reset_callback_hindi`; PR #4 reports and fixes a Hindi role-formatter bug) | Regressions in covered behaviour | Anything beyond the synthetic pack |
 
 ## 7. Open items
 
-- Investigate the one failing Streamlit/Hindi test.
+- Merge the Hindi formatter fix (PR #4) and re-run the suite.
+- Close the keyword-router FACT misses on boundary phrasings.
+- Row-level citations for `FACT_AI` answers, and masking of the facts payload.
 - Independent router evaluation (the held-out set is outside this repo).
 - Calibrate the forecast bands; coverage is 22.2% against a P10–P90 target.
 - Real-data validation does not exist.

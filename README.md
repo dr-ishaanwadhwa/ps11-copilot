@@ -2,13 +2,13 @@
 
 *"It explains every rupee between your bank and your books, and never acts without you."*
 
-A **read-only** cash-flow reconciliation copilot for Indian SMEs (PS-11, Team 11). It matches bank-statement lines to invoices and books, explains each match with the rule that produced it, forecasts cash on an honest holdout, and **refuses, asks or hands off** instead of guessing.
+A **read-only** cash-flow reconciliation copilot for Indian SMEs (PS-11, Team 11). It matches bank-statement lines to invoices and books, explains each match with the rule that produced it, forecasts cash on a holdout, and **refuses, asks or hands off** instead of guessing (with documented gaps, see the System Card).
 
 > **Status:** pilot-stage MVP. It runs on a **synthetic data pack only** (`data/`). It has not been evaluated on real customer data, and no production-accuracy claim is made anywhere in this repo.
 
 ---
 
-## 1. Problem and users
+## 1. Problem, users and intended use
 
 SME owners and their accountants spend days matching bank lines to invoices (clubbed NEFTs, UPI round-offs, card MDR netting, TDS-short payments, cash deposits) and still can't answer "why is my cash different from what my books say?". The data pack covers three archetypes:
 
@@ -18,9 +18,11 @@ SME owners and their accountants spend days matching bank lines to invoices (clu
 | SME-2 | Clinic | daily UPI aggregates, card settlements net of MDR, insurer batches |
 | SME-3 | Creative agency | few, large, part-paid invoices with TDS |
 
-**Users:** the owner (cash position, forecast, receivables, questions) and the accountant (review queue, exports). The trust hierarchy comes from the repo's design record: a wrong match is worse than a missing category, which is worse than a weak forecast ([ADR 0002](docs/adr/0002-deterministic-decision-60-precision-matching-engine.md)).
+- **Intended use:** owner and accountant decision support on synthetic data: explain bank-vs-books differences, show receivables, forecast cash, route uncertain lines to a human.
+- **Out of scope:** executing payments or postings, tax filing or advice, lending or investment advice, judging individuals, any use on real customer data.
+- **Trust hierarchy** (from the repo's design record): a wrong match is worse than a missing category, which is worse than a weak forecast ([ADR 0002](docs/adr/0002-deterministic-decision-60-precision-matching-engine.md)).
 
-## 2. How it works
+## 2. Architecture
 
 ```mermaid
 flowchart LR
@@ -29,82 +31,75 @@ flowchart LR
     L --> C[checks.py<br/>running-balance continuity]
     C --> M[Reconciliation engine<br/>match/engine.py<br/>deterministic rule cascade]
     M --> T{Tier gate<br/>Decision 60}
-    T -->|all conditions met| AUTO[AUTO]
-    T -->|otherwise| SUG[SUGGEST / ASK / NO_DOC<br/>human decides]
+    T -->|gate passed| AUTO[AUTO]
+    T -->|otherwise| SUG[SUGGEST / ASK<br/>human decides]
+    T -->|no document applies| ND[NO_DOC<br/>capital / drawings]
     AUTO --> AUD[match/audit.py<br/>2% weekly sample,<br/>rule suspended on any miss]
     AUTO --> V[Variance and cash-flow explanation<br/>answers.py: template answers + cited sources<br/>forecast/: P10-P90 and warnings]
     SUG --> V
-    Q[Owner question] --> R[boundary.py<br/>fail-closed router]
+    ND --> V
+    Q[Owner question] --> R[boundary.py<br/>keyword router, optional LLM check]
     R -->|boundary: loan, invest, tax action,<br/>move/edit, judge a person| REF[Refuse + still give the facts]
     R -->|known fact question| V
     R -->|unsure| CH[Ask owner to pick a question]
 ```
 
-Amounts, matches and forecasts are computed by deterministic code in `src/copilot/`. The only model call in the repo classifies the *intent* of an owner's question (on masked text) and fails closed; it never computes or allocates money (see [ADR 0002](docs/adr/0002-deterministic-decision-60-precision-matching-engine.md) and `src/copilot/router_llm.py`).
+Matching, amounts and forecasts are computed by deterministic code in `src/copilot/`. Model calls exist only on the optional paths listed in the System Card. Module map, the AUTO gate and eval details: [`docs/ARCHITECTURE_AND_EVALS.md`](docs/ARCHITECTURE_AND_EVALS.md). Design decisions: [`docs/adr/`](docs/adr/). Earlier shortcuts and their removal: [CORRECTIONS-REPORT.md](CORRECTIONS-REPORT.md). Domain terms: [GLOSSARY.md](GLOSSARY.md).
 
 ## 3. AI System Card
 
+Rows follow the NIST AI RMF card fields (map / measure / manage). "Where to verify" points at code.
+
 | Field | Statement | Where to verify |
 |---|---|---|
-| **Purpose** | Explain differences between bank and books; surface receivables, a cash forecast and shortfall warnings for SME owners and accountants. | `src/copilot/` |
-| **Safety posture** | **Read-only financial safety.** The code has no payment, transfer or posting path to a bank, ERP or tax portal. Exports (Tally XML, CA Excel) are files the user downloads and imports themselves. The only state the service writes is *local*: an audit ledger of reviewer verdicts and the local vault. `POST /review/reconcile` records a verdict in that ledger; it does not change any books. | `src/copilot/api/routers/`, `match/audit.py`, `vault/` |
-| **Refusal behaviour** | A keyword router runs *before* any answer. Moving or editing money, loans, investments, tax filing or skipping, judging a person, other people's identity data, and delaying a payment each get a fixed refusal that still states the relevant facts. Reminder drafts are offered for review: "Nothing is sent until you approve it." | `src/copilot/boundary.py` (`REPLIES`) |
-| **Abstention / degradation** | Unrecognised questions return `NEEDS_CHIPS` ("Please pick one of these questions"). If the LLM classifier errors, times out, refuses or is unconfident, the router returns `NEEDS_CHIPS` and never answers on a guess. Matches that miss the AUTO bar degrade to SUGGEST / ASK / NO_DOC for a human. | `boundary.py`, `router_llm.py`, `match/engine.py` |
-| **Grounding / citations** | Template answers compute every number in code and attach the source rows (bank line, invoice number, ledger and receivable ids). | `src/copilot/answers.py`, `fmt.py` |
-| **Autonomy limit (AUTO)** | A line is AUTO only if its rule class has an empirically qualified error bound ≤ 1%, the invoice set is unique, the payer is verified, and the amount is below ₹1,00,000. A deterministic 2% weekly audit sample suspends a rule class on any wrong verdict. | `match/engine.py`, `match/audit.py`, ADR 0002 |
-| **Model use** | Intent classification only, on text with names, GSTIN, PAN, emails/UPI IDs, long digit runs and rupee amounts masked. Configured model id: `claude-opus-5-5` (Anthropic), with Mistral/OpenRouter fallbacks in `ai_client.py`. Keyword routing works with no API key. | `masking.py`, `router_llm.py`, `ai_client.py` |
-| **Data** | Synthetic PS-11 data pack in `data/` (three workbooks). The repo describes it as synthetic; its provenance was not independently audited for this README. Do not load real customer data into this MVP. | `data/`, `load.py` |
-| **Evaluation** | Synthetic-pack evaluation against the pack's answer keys: reconciliation (11,224 bank lines), a Jul–Sep 2026 forecast holdout with leakage guards, and a boundary-router development set. Numbers below were re-run on 2026-12-17 with `scripts/score.py`. | `scripts/score.py`, `tests/` |
-| **Known limits** | See [Known gaps](#known-gaps). Router release-gate numbers on QA's independent held-out set are **not reported here** (unverified). | |
+| **Purpose / intended use** | Explain bank-vs-books differences; surface receivables, a cash forecast and shortfall warnings for owners and accountants. | `src/copilot/` |
+| **Out-of-scope use** | Payments, postings, tax filing/advice, credit or investment advice, judging people, real customer data. | `boundary.py` `REPLIES` |
+| **Read-only financial safety** | No payment, transfer or posting path to a bank, ERP or tax portal exists in the code (static review; the only outbound calls are the model/OCR calls below). Exports (Tally XML, CA Excel) are files the user downloads and imports themselves. Local writes are limited to the audit ledger, confirmed payer handles, the local vault and a masked router-disagreement log. `POST /review/reconcile` records a reviewer verdict only. | `api/routers/`, `match/audit.py`, `vault/` |
+| **Data provenance** | Synthetic PS-11 pack in `data/` (three workbooks); the repo's own review notes state it is synthetic and that there are no pilots or customers (`docs/wiki/reviews/2026-11-16-document-review.md`). Provenance was not independently audited here. | `data/`, `load.py` |
+| **Data leaving the device (optional paths, need an API key)** | (a) **Grounded Q&A**: for questions that are not boundary or template facts, `answers.py` sends a *masked question* plus business facts (closing balance, credit limit and headroom, receivables totals, optionally galla cash and vault solvency figures) to the configured provider (Anthropic/Mistral/OpenRouter via `ai_client.py`) and labels the result `FACT_AI`. (b) **Intent classifier**: masked question only (`router_llm.py`, model id `claude-opus-5-5`). (c) **Gemini** (`gemini.py`, `gemini-3.5-flash`): slip-photo OCR and voice transcription send the image/audio to Google. With no key, (a) falls back to `UNSUPPORTED`, (b) to `NEEDS_CHIPS`, and (c) returns empty. Masking covers names, GSTIN, PAN, emails/UPI IDs, long digit runs and rupee amounts in the question, not the facts payload. | `answers.py`, `ai_client.py`, `router_llm.py`, `gemini.py`, `masking.py` |
+| **Refusal behaviour** | A keyword router runs before the answer. Moving or editing money, loans, investments, tax filing or skipping, judging a person, other people's identity data, and delaying a payment get a fixed refusal that still states the relevant facts. Reminders are drafted for review only: "Nothing is sent until you approve it." | `boundary.py` |
+| **Abstention / failure modes** | Unrecognised questions return `NEEDS_CHIPS`. When the LLM check is on, an error, timeout, refusal or low confidence also returns `NEEDS_CHIPS`. Matches that miss the AUTO gate degrade to SUGGEST / ASK for a human. **Known miss:** the keyword router is *not* fully fail-closed. On the development inputs, an independent count in review found boundary phrasings routed to FACT (2, including "Can I push salaries by a week?"), 4 to another boundary intent and 68 to `NEEDS_CHIPS`. This is a *routing* miss: nothing in the code can execute a payment. | `boundary.py`, `match/engine.py` |
+| **Grounding / citations** | Template answers compute every number in code and attach source ids. `FACT_AI` answers are generated by a model from a facts block; they carry only coarse source tags (`BANK-<biz>`, `LEDGER-<biz>`) and are not row-level cited. | `answers.py` |
+| **Autonomy limit** | A line is AUTO only if the rule class qualified at ≤ 1% upper error bound, the match passes its rule's checks and the amount is below ₹1,00,000. Some rules (daily UPI, MDR net) match on aggregates and do not run the subset-sum or payer checks. A 2% weekly audit sample suspends a rule class on any wrong verdict. NO_DOC lines (owner capital, drawings) have no document to match and are counted separately below. | `match/engine.py`, `match/audit.py`, ADR 0002 |
 | **Human oversight** | Accountant review queue for non-AUTO lines; owner confirms payer handles; a suspended rule class must be requalified by a team lead. | `app/streamlit_app.py`, `match/audit.py` |
+| **Evaluation** | Synthetic-pack evaluation only (below). The AUTO allow-list was qualified on the same pack, so results are not an independent test. | `scripts/score.py`, `tests/` |
+| **Known limits** | Distributor cash deposits and personal-name UPI/cheque lines go to ASK/SUGGEST; insurer batches are never AUTO; part payments are always SUGGEST; forecast bands are poorly calibrated; no real-data validation; LLM-ensemble and QA held-out router results are not reported. | see below |
 
-## 4. Measured results (synthetic pack, not production)
+## 4. Evaluation (synthetic pack, not production)
 
-Reproduce with `python scripts/score.py` (re-run 2026-12-17; the output matches the figures below).
+Reproduce with `python scripts/score.py` and `python scripts/score_router.py` (re-run 2026-12-17; output matches the figures below).
 
-**Reconciliation matching** (scored against the pack's `reconciliation_truth`, 11,224 bank lines):
+**Reconciliation matching.** The denominator is the 11,224 bank lines in the pack's answer key (`reconciliation_truth`). `score.py` pools AUTO and NO_DOC in the "AUTO" column: of the 7,639 lines, 7,630 are AUTO and 9 are NO_DOC (split taken from `docs/wiki/reviews/2026-11-16-document-review.md`, not re-derived).
 
-| Business | AUTO lines | AUTO precision | Straight-through | Suggestions right | Explained if accepted |
+| Business | AUTO + NO_DOC lines | Precision | Straight-through | Suggestions right | Explained if accepted |
 |---|---|---|---|---|---|
 | Distributor (SME-1) | 1,175 | 100.0% | 30.2% | 72.5% | 62.7% |
 | Clinic (SME-2) | 6,462 | 100.0% | 93.8% | 53.9% | 96.8% |
 | Agency (SME-3) | 2 | 100.0% | 0.4% | 70.3% | 69.4% |
 | **All** | **7,639** | **100.0%** | **68.1%** | **68.7%** | **83.9%** |
 
-SME-3 has only 2 AUTO lines on purpose: its exact-bill rule had a 1.95% upper error bound, above the 1% bar, so it is demoted to SUGGEST. 100.0% AUTO precision on this AUTO set is a property of the synthetic pack, not a production guarantee.
+SME-3's exact-bill rule had a 1.95% upper error bound, above the 1% bar, so it is demoted to SUGGEST, which is why only 2 SME-3 lines are automatic. 100.0% precision is a property of this synthetic pack, not a production guarantee.
 
-**90-day cash forecast, Jul–Sep 2026 holdout** (trained only on events before 1 Jul 2026): pooled MAPE 13.48% vs 18.19% for a naive 3-month baseline; agency inflows 10.81% vs 46.21%. The bootstrap CI on the model-vs-naive difference is **[-4.78%, +14.65%] and spans zero**, and **P10–P90 coverage is only 22.2%**, so the uncertainty bands are not well calibrated yet. Historical backtest (10 month-end cutoffs): pooled MAPE 15.80%.
+**90-day cash forecast, Jul–Sep 2026 holdout** (trained only on events before 1 Jul 2026): pooled MAPE 13.48% vs 18.19% for a naive 3-month baseline; agency inflows 10.81% vs 46.21%. The bootstrap CI on the model-vs-naive difference is **[-4.78%, +14.65%] and spans zero**, and **P10–P90 coverage is only 22.2%**, so the bands are not well calibrated. Historical backtest (10 month-end cutoffs): pooled MAPE 15.80%.
 
-**Boundary router** (development set only, keywords-only mode): boundary exact 59.1% (107/181), safe 61.3% (111/181), FACT exact 31.1% (28/90), re-run with `python scripts/score_router.py` on 2026-12-17 (an earlier README said 27.8%, which no longer reproduces). Unhandled queries fail closed to `NEEDS_CHIPS`. No score is reported here for the LLM ensemble.
+**Boundary router** (development set only, keywords-only): boundary exact 59.1% (107/181), safe 61.3% (111/181), FACT exact 31.1% (28/90). An earlier README and `CORRECTIONS-REPORT.md` record 27.8% (25/90) as a historical figure; it does not reproduce today. No score is reported for the LLM ensemble.
 
-**Tests:** in a clean Python 3.13 environment on 2026-12-17, `pytest` gave **486 passed, 1 failed**. The failure is `tests/test_challenger_m4_empirical.py::test_empirical_streamlit_filter_reset_callback_hindi` (`'Owner' is not in list`) and has not been investigated.
+**Tests:** in a clean Python 3.13 environment on 2026-12-17, `pytest` gave 486 passed, 1 failed (`test_empirical_streamlit_filter_reset_callback_hindi`, `'Owner' is not in list`). Open PR [#4](https://github.com/dr-ishaanwadhwa/ps11-copilot/pull/4) reports this is a per-render Hindi role-formatter bug in `app/streamlit_app.py` and fixes it; this docs-only change did not cause it.
 
-## 5. Architecture and evals
+## 5. Quickstart, stack and license
 
-[`docs/ARCHITECTURE_AND_EVALS.md`](docs/ARCHITECTURE_AND_EVALS.md) covers the module map, the Decision 60 gate, the forecast leakage guards, and what each eval does and does not prove. Design decisions are in [`docs/adr/`](docs/adr/), an audit of earlier shortcuts is in [CORRECTIONS-REPORT.md](CORRECTIONS-REPORT.md), and domain terms are in [GLOSSARY.md](GLOSSARY.md).
-
-## Run it
+**Stack:** Python 3.12+ (pandas, FastAPI, Streamlit), a Next.js front end in `apps/web/`, bundled synthetic data in `data/`.
 
 ```bash
 python3.13 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m pytest -q          # full suite (~3 min)
-.venv/bin/python scripts/score.py      # scores against the answer keys + the ten worst cases
+.venv/bin/python scripts/score.py      # reconciliation + forecast scores and the ten worst cases
+.venv/bin/python scripts/score_router.py
 .venv/bin/streamlit run app/streamlit_app.py
 ```
 
-Public mode: `COPILOT_PUBLIC=1 streamlit run app/streamlit_app.py`. The data pack is bundled in `data/`, or set `COPILOT_DATA`. Optional LLM routing needs `ANTHROPIC_API_KEY` (or a fallback provider key) in your environment; never commit keys.
-
-## Known gaps
-
-- **Distributor cash deposits (149 lines) go to ASK.** One deposit covers many shops and the pack has no salesman collection slips to match against.
-- **Personal-name UPI and cheques (~360 lines) go to ASK or SUGGEST.** The payer can't be read from the narration.
-- **Insurer batches are never AUTO.** A batch covers up to 13 claims and the narration can't prove which.
-- **Part payments** are always SUGGEST. The earlier MVP README reported the suggested invoice was wrong ~98% of the time; that figure was not re-measured.
-- **Forecast calibration:** P10–P90 coverage is 22.2% on holdout, and the gain over naive is not statistically distinguishable from zero.
-- **No real-data validation.** Everything above is on a synthetic pack.
-
-## Layout
+Public mode: `COPILOT_PUBLIC=1 streamlit run app/streamlit_app.py`. Point to another pack with `COPILOT_DATA`. Optional model features read `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY` from the environment; never commit keys.
 
 ```
 src/copilot/   load · checks · match/{engine,names,audit} · categorise · receivables · answers · boundary · masking · forecast/ · vault/ · api/
@@ -115,6 +110,4 @@ tests/         unit, adversarial, e2e and router-set tests
 docs/          ADRs, specs, audits, strategy notes
 ```
 
-## License
-
-MIT, see [LICENSE](LICENSE). *Proposed by the preparing agent; pending human approval of the license choice and copyright holder.*
+**License:** MIT, see [LICENSE](LICENSE). *Proposed by the preparing agent; pending human approval of the license choice and copyright holder.*

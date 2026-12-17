@@ -14,10 +14,9 @@ env:
     Two tests are skipped because CI sets no AI API keys (API-key-gated live
     tests: test_live_claude_classifier and test_live_ai_client_grounded_answer).
   EVAL_REPORT_ABSTENTION: >-
-    Counts are test-runner results; the FACT 31.1 percent scorer credit is NOT
-    part of this report and no accuracy figure is claimed; read-only financial
-    copilot on a synthetic data pack. Not covered: other checks, unrun tests,
-    external services, deployment, and real-world financial use.
+    Counts cover pytest results only. No accuracy figure is claimed. Read-only
+    financial copilot on a synthetic data pack. Not covered: other checks,
+    unrun tests, external services, deployment, and real-world financial use.
 
 jobs:
   test:

@@ -36,7 +36,7 @@ The synthetic pack covers three businesses, labelled SME-1, SME-2 and SME-3. The
 These are design constraints, enforced in code and tests, not marketing claims:
 
 - **Read-only.** No code path moves money or posts to a bank, ERP or tax portal. Outputs are on-screen answers and downloadable files.
-- **No advice.** Questions about tax action or advice, loans, investment, delaying a payment, judging a person, or sending something are met with a refusal that still states the facts the owner needs.
+- **No advice (intended behaviour).** Questions about tax action or advice, loans, investment, delaying a payment, judging a person, or sending something are meant to get a refusal that still states the facts the owner needs. This is a *routing* behaviour, and the keyword-only router does not always achieve it: some boundary phrasings are routed as factual questions (see page 04 and the README). That is distinct from the read-only execution boundary above, which is structural: there is simply no code path that moves money or posts anywhere, so a routing miss cannot execute an action.
 - **Abstain over guess.** A wrong automatic match costs more trust than a missing one, so uncertain lines go to a person (see page 02).
 - **Numbers from code.** Language models, where used at all, route questions or word answers. They do not compute amounts.
 

@@ -26,12 +26,17 @@ Most reconciliation differences in this domain have exact, checkable arithmetic:
 
 ### When a line may be AUTO
 
-A line is automatic only if all of the following hold (the exact conditions are in ADR 0002 and `match/engine.py`):
+Two conditions apply to every AUTO line (`_finish` in `match/engine.py`):
 
-- Its business and rule class sit on an allow-list: zero errors in history and a small upper error bound.
-- For a combination of invoices, the solver finds exactly one valid combination. Two or more means SUGGEST.
-- For a receipt, the payer is established from the narration or an owner-confirmed handle, never from an earlier automated guess.
+- Its business and rule class sit on an allow-list (zero errors in history and a small upper error bound), and the class has not been suspended by an audit miss.
 - The amount is under a fixed ceiling (₹1 lakh).
+
+Two further conditions are **rule-specific**, not universal:
+
+- For a combination of invoices, the solver must find exactly one valid combination. Two or more means SUGGEST.
+- For an individual receipt matched to a customer's invoices, the payer must come from the narration or an owner-confirmed handle, never from an earlier automated guess.
+
+**Exception: aggregate rules.** The clinic's daily-UPI, card-net-of-fee and cash-deposit rules match a bank line to a day's collection totals. They run no payer check and no combination search, so those two conditions do not apply to them. They still must pass the allow-list, suspension and amount-ceiling checks above. Each aggregate rule has its own exact-arithmetic condition (for example, a card settlement must equal exactly one earlier day's net-settled card total).
 
 Everything else falls down the ladder. This is the system's main **abstention mechanism**: when the evidence does not settle the question, it hands the decision to a person instead of picking the likeliest answer.
 

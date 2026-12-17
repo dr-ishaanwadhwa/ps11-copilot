@@ -3112,11 +3112,15 @@ with st.sidebar:
                            index=_biz_options.index(st.session_state["biz_choice"]), label_visibility="collapsed",
                            on_change=lambda: st.session_state.update(biz_choice=st.session_state["biz"]))
         H(f'<div class="cc-bizsub">{esc(biz_type_label())}</div>')
+        role_labels = {
+            "Owner": t("Owner", "मालिक"),
+            "Accountant (CA)": t("Accountant", "एकाउंटेंट"),
+            "Counter staff": t("Counter staff", "काउंटर स्टाफ"),
+        }
         role = st.selectbox(
             t("Who is using this?", "कौन इस्तेमाल कर रहा है?"), ROLES, key="role",
             index=ROLES.index(st.session_state["role_choice"]), on_change=_on_role_change,
-            format_func=lambda r: {"Owner": t("Owner", "मालिक"), "Accountant (CA)": t("Accountant", "एकाउंटेंट"),
-                                   "Counter staff": t("Counter staff", "काउंटर स्टाफ")}[r],
+            format_func=role_labels.__getitem__,
             help=t("Each person sees only what they need. The forecast and the cash vault are for the owner.",
                    "हर व्यक्ति को केवल उसकी ज़रूरत की चीज़ें दिखती हैं। अनुमान और वॉल्ट केवल मालिक के लिए हैं।"))
     TOP_NAV = ROLE_NAV[role]

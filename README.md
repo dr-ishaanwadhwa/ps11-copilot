@@ -74,9 +74,9 @@ The script's overall line reports 100.0% precision, 68.1% straight-through and 8
 
 **90-day cash forecast, Jul–Sep 2026 holdout** (`python scripts/score.py`; trained only on events before 1 Jul 2026): pooled MAPE 13.48% vs 18.19% for a naive 3-month baseline; agency inflows 10.81% vs 46.21%. The paired bootstrap difference is **naive error minus model error** (positive favours the model): mean +4.68 percentage points, 95% CI **[-4.78, +14.65], which includes zero**, so the improvement is not statistically established. **P10–P90 coverage is 22.2%**, so the bands are poorly calibrated. Historical backtest (10 month-end cutoffs): pooled MAPE 15.80%.
 
-**Boundary router** (`python scripts/score_router.py`, development set only, keywords only; re-run 2026-12-17): boundary exact 59.1% (107/181), safe 61.3% (111/181). **FACT exact 31.1% (28/90) = 27 questions routed to literal FACT plus 1 case whose `also_ok` accepts SEND** (`src/copilot/evals/router_cases.py`: "Who owes me the most? Remind me of the top 3."). The 27.8% (25/90) in `CORRECTIONS-REPORT.md` is an older snapshot of the same script from before the cases/patterns changed; its exact definition is not re-derivable here, so the two figures are not comparable and I do not mix them. No score is reported for the LLM ensemble.
+**Boundary router** (`python scripts/score_router.py` with no `--use-llm`, development set only, keywords only; re-run 2026-12-17 on current `main`): boundary exact 59.1% (107/181), safe 61.3% (111/181). **FACT exact 31.1% (28/90) = 27 questions routed to literal FACT plus 1 case whose `also_ok` accepts SEND** (`src/copilot/evals/router_cases.py`: "Who owes me the most? Remind me of the top 3."). The historical 27.8% (25/90) in `CORRECTIONS-REPORT.md` (lines ~148-167, same script) is an older snapshot from before the cases/patterns changed; its exact definition is not re-derivable here, so the two figures are not comparable and I do not mix them. No score is reported for the LLM ensemble.
 
-**Tests:** in a clean Python 3.13 environment on 2026-12-17, `pytest` gave 486 passed, 1 failed (`test_empirical_streamlit_filter_reset_callback_hindi`, `'Owner' is not in list`). Open PR [#4](https://github.com/dr-ishaanwadhwa/ps11-copilot/pull/4) reports this is a per-render Hindi role-formatter bug in `app/streamlit_app.py` and fixes it; this docs-only change did not cause it. Merging #4 first resolves the failure.
+**Tests:** on current `main` (including the merged Hindi role-formatter fix from PR #4), a clean Python 3.13 environment with `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY` unset gave **485 passed, 2 skipped, 0 failed** (`python -m pytest -q`, 2026-12-17). Before that fix the same suite gave 486 passed, 1 failed (`test_empirical_streamlit_filter_reset_callback_hindi`). The 2 skips were not investigated.
 
 ## 5. Quickstart, stack and license
 
@@ -102,4 +102,4 @@ tests/         unit, adversarial, e2e and router-set tests
 docs/          ADRs, specs, audits, strategy notes
 ```
 
-**License:** MIT, see [LICENSE](LICENSE). *Proposed by the preparing agent; pending human approval of the license choice and copyright holder.*
+**License:** MIT, see [LICENSE](LICENSE) (license choice confirmed by the repository owner; the copyright-holder line is the generic "SME Cash-Flow Copilot contributors").

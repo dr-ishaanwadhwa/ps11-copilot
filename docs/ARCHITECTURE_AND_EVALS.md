@@ -65,11 +65,10 @@ NO_DOC lines (owner capital, drawings) have no document to match; `score.py` poo
 | Forecast backtest | `python scripts/score.py` | Pooled MAPE 15.80% over 10 month-end cutoffs | Behaviour across several cutoffs | Out-of-sample on new businesses |
 | Warning lead time | `python scripts/score.py` | SME-1 credit-limit breach on 2025-10-01 flagged 11 days ahead; 0 holdout false alarms | Warnings fired on a replayed event | Generalisation from two replayed events |
 | Router (keywords only) | `python scripts/score_router.py`, `tests/ai/test_router_set.py` | Boundary exact 59.1% (107/181), safe 61.3% (111/181), FACT exact 31.1% (28/90) = 27 literal FACT + 1 case accepting SEND via `also_ok` (re-run 2026-12-17). `CORRECTIONS-REPORT.md` records 27.8% (25/90) from an older snapshot; the definitions are not comparable | Keyword router behaviour on the development set (it does not always fail closed, see section 4) | LLM-ensemble quality; the independent held-out set kept by QA is not in the repo and is not reported |
-| Test suite | `python -m pytest -q` | 486 passed, 1 failed (`test_empirical_streamlit_filter_reset_callback_hindi`; PR #4 reports and fixes a Hindi role-formatter bug; merging #4 first resolves it) | Regressions in covered behaviour | Anything beyond the synthetic pack |
+| Test suite | `python -m pytest -q` (provider API keys unset) | 485 passed, 2 skipped, 0 failed on `main` after PR #4 (2026-12-17); previously 486 passed, 1 failed (Hindi role-formatter bug, fixed by #4) | Regressions in covered behaviour | Anything beyond the synthetic pack |
 
 ## 7. Open items
 
-- Merge the Hindi formatter fix (PR #4) and re-run the suite.
 - Close the keyword-router FACT misses on boundary phrasings.
 - Row-level citations for `FACT_AI` answers, and masking of the facts payload.
 - Independent router evaluation (the held-out set is outside this repo).

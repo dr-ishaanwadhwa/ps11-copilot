@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "repo": "dr-ishaanwadhwa/ps11-copilot",
+  "commit_sha": "b1579e1eb8f57eaf067e028b33930956a37aa778",
+  "ref": "refs/heads/main",
+  "generated_at": "2026-12-18T04:45:02Z",
+  "runner": {
+    "os": "Linux",
+    "language": "Python",
+    "language_version": "3.13.18"
+  },
+  "suites": [
+    {
+      "name": "pytest",
+      "status": "partial",
+      "passed": 497,
+      "failed": 0,
+      "skipped": 2,
+      "deselected": 0,
+      "notes": "Two tests are skipped because CI sets no AI API keys (API-key-gated live tests: test_live_claude_classifier and test_live_ai_client_grounded_answer)."
+    }
+  ],
+  "overall_status": "partial",
+  "abstention": "Counts cover pytest results only. No accuracy figure is claimed. Read-only financial copilot on a synthetic data pack. Not covered: other checks, unrun tests, external services, deployment, and real-world financial use."
+}

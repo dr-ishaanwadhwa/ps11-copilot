@@ -44,7 +44,7 @@ flowchart LR
     R -->|unsure| CH[Ask owner to pick a question]
 ```
 
-Matching, amounts and forecasts are computed by deterministic code in `src/copilot/`. Model calls exist only on the optional paths listed in the System Card. Module map, the AUTO gate and eval details: [`docs/ARCHITECTURE_AND_EVALS.md`](docs/ARCHITECTURE_AND_EVALS.md). Design decisions: [`docs/adr/`](docs/adr/). Earlier shortcuts and their removal: [CORRECTIONS-REPORT.md](CORRECTIONS-REPORT.md). Domain terms: [GLOSSARY.md](GLOSSARY.md).
+Matching, amounts and forecasts are computed by deterministic code in `src/copilot/`. Model calls exist only on the optional paths listed in the System Card. Module map, the AUTO gate and eval details: [`docs/ARCHITECTURE_AND_EVALS.md`](docs/ARCHITECTURE_AND_EVALS.md). Design decisions: [`docs/adr/`](docs/adr/). Sanitized problem framing, schema, scoring method and a not-shipped roadmap: [`docs/research/`](docs/research/README.md). Earlier shortcuts and their removal: [CORRECTIONS-REPORT.md](CORRECTIONS-REPORT.md). Domain terms: [GLOSSARY.md](GLOSSARY.md).
 
 ## 3. AI System Card
 

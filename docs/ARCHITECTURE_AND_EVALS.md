@@ -1,6 +1,6 @@
 # Architecture and evals
 
-Summary of what exists in this repo today. Every claim points at code, a test or a script. Where something is unmeasured, it says so. Detailed rationale lives in [`docs/adr/`](adr/) and [`CORRECTIONS-REPORT.md`](../CORRECTIONS-REPORT.md).
+Summary of what exists in this repo today. Every claim points at code, a test or a script. Where something is unmeasured, it says so. Detailed rationale lives in [`docs/adr/`](adr/) and [`CORRECTIONS-REPORT.md`](../CORRECTIONS-REPORT.md). Background reading (problem framing, synthetic schema, scoring method, and a roadmap that is explicitly not shipped) is in [`docs/research/`](research/README.md).
 
 ## 1. Scope and safety boundary
 

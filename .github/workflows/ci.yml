@@ -75,7 +75,7 @@ jobs:
       - name: Validate evaluation report against schema
         if: ${{ always() && !cancelled() }}
         run: python -m jsonschema -i reports/eval_report.json schemas/eval_report.schema.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: junit-xml
@@ -83,7 +83,7 @@ jobs:
             reports/junit.xml
             reports/pytest-deselected.json
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: eval-report
